@@ -78,6 +78,18 @@ fn read_input(app: &ModelApp, form: &ReportForm) -> Result<Input, String> {
 }
 
 impl ModelApp {
+    pub(crate) fn hosted_workspace(&self) -> bool {
+        self.services.account_file.is_some()
+    }
+
+    pub(crate) fn report_hint(&self) -> &'static str {
+        if self.hosted_workspace() {
+            "Preview and copy a diagnostic report for this session"
+        } else {
+            "Draft a GitHub issue with the version, the OS and the last error; nothing is sent until you submit it"
+        }
+    }
+
     /// Open Help › Report a Bug, for `crash` (a report's id) or what happened last.
     pub fn report_bug(&mut self, crash: Option<String>) {
         let mut form = ReportForm {
@@ -354,35 +366,45 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
                 return;
             };
             let commands = form.input.commands.len();
+            let hosted = app.hosted_workspace();
             let (closed, action) = crate::frame::window(
                 egui::Id::unique("fc_report_bug"),
                 "diagnostics.bug_report",
                 "Report a Bug",
                 crate::frame::Width::Wide,
             )
-            .actions("Open GitHub Issue", "Cancel", None)
+            .actions(if hosted { "Copy report" } else { "Open GitHub Issue" }, "Cancel", None)
             .fields()
             .show(ctx, true, |ui| {
-                note(ui, "This opens a GitHub issue in your browser, filled in with what is shown below. Nothing is sent until you submit it there.");
+                if hosted {
+                    note(ui, "Copy the report below to the clipboard.");
+                } else {
+                    note(
+                        ui,
+                        "This opens a GitHub issue in your browser, filled in with what is shown below. Nothing is sent until you submit it there.",
+                    );
+                }
                 if let Some(p) = &form.problem {
                     kit::status_line(ui, p, kit::StatusTone::Error);
                 }
                 let hint = form.draft().title.clone();
                 kit::text_row(ui, "Title", &mut form.title, &hint);
                 kit::multiline_text_field(ui, "What happened", egui::Id::unique("fc_report_observed"), &mut form.observed);
-                kit::checkbox(ui, "Share my session", &mut form.share_session)
-                    .backing_on_hover_text("Attach the commands that built the model, to replay it. They can name your files.");
-                note(ui, &format!("The {commands} command(s) that built the model, the version and the OS; they can name your files."));
-                ui.add_enabled_ui(form.share_session, |ui| {
-                    kit::checkbox(ui, "Include the model file", &mut form.include_model)
-                        .backing_on_hover_text("Attach the model too (you attach the file yourself).");
-                });
-                if !form.share_session {
-                    form.include_model = false;
+                if !hosted {
+                    kit::checkbox(ui, "Share my session", &mut form.share_session)
+                        .backing_on_hover_text("Attach the commands that built the model, to replay it. They can name your files.");
+                    note(ui, &format!("The {commands} command(s) that built the model, the version and the OS; they can name your files."));
+                    ui.add_enabled_ui(form.share_session, |ui| {
+                        kit::checkbox(ui, "Include the model file", &mut form.include_model)
+                            .backing_on_hover_text("Attach the model too (you attach the file yourself).");
+                    });
+                    if !form.share_session {
+                        form.include_model = false;
+                    }
+                    app.include_model_if_asked(&mut form);
                 }
-                app.include_model_if_asked(&mut form);
                 let draft = form.draft().clone();
-                kit::section(ui, "fc_report_sent", "What is sent", true, |ui| {
+                kit::section(ui, "fc_report_sent", if hosted { "Report preview" } else { "What is sent" }, true, |ui| {
                     // The kit's read-only report lines (virtualised, its mono font and height).
                     kit::text_lines(ui, "fc_report_sent_lines", &sent_text(&draft));
                     if draft.clipboard.is_some() {
@@ -393,7 +415,14 @@ pub fn show(app: &mut ModelApp, ctx: &egui::Context) {
             let draft = form.draft().clone();
             app.report = Some(form);
             if action == kit::Action::Ok {
-                app.send_report(ctx, &draft);
+                if hosted {
+                    ctx.copy_text(sent_text(&draft));
+                    app.report = None;
+                    app.prompt = None;
+                    app.set_status("Copied the diagnostic report", false);
+                } else {
+                    app.send_report(ctx, &draft);
+                }
             } else if dismissed(closed, action) {
                 app.prompt = None;
                 app.report = None;

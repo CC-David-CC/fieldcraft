@@ -199,16 +199,12 @@ fn bar(app: &mut ModelApp, ui: &mut egui::Ui, r: Rect, content: Rect) {
         quick: 1,
         help: chrome("help", "help", "Help: navigation, keys, updates, about"),
         settings: chrome("settings", "settings", "Settings: units, the window, privacy and updates"),
-        report: app_bar::Report {
-            label: "Report a bug",
-            tip: "Report a bug: draft a GitHub issue with the version, the OS and the last error; nothing is sent until you submit it",
-            icon_only: false,
-        },
-        pills: crate::links::pills(&app.prefs, r.width() >= app_bar::PILL_LABEL_MIN),
+        report: app_bar::Report { label: "Report a bug", tip: app.report_hint(), icon_only: false },
+        pills: if app.hosted_workspace() { Vec::new() } else { crate::links::pills(&app.prefs, r.width() >= app_bar::PILL_LABEL_MIN) },
         search: false,
         search_shortcut: None,
         assistant: false,
-        version: Some(app_bar::Version { text: &version, url: &url }),
+        version: (!app.hosted_workspace()).then_some(app_bar::Version { text: &version, url: &url }),
         handles: HANDLES,
     };
     // What the bar drew in the kit's offer span last frame (Solve, the Update pill), where the kit
@@ -475,12 +471,7 @@ fn help_menu(app: &mut ModelApp, ui: &mut egui::Ui) {
     crate::frame::menu_separator(ui);
     let row =
         |ui: &mut egui::Ui, id: &str, label: &str, tip: &str| crate::frame::menu_row(ui, id, label, None, true).backing_on_hover_text(tip).clicked();
-    let report = row(
-        ui,
-        "help.report_bug",
-        "Report a Bug…",
-        "Draft a GitHub issue with the version, the OS and the last error; nothing is sent until you submit it",
-    );
+    let report = row(ui, "help.report_bug", "Report a Bug…", app.report_hint());
     let (mut check, mut reinstall) = (false, false);
     if app.updates_available() {
         check = row(ui, "help.check_updates", "Check for Updates", "Ask GitHub Releases whether a newer FieldCraft is published");
@@ -511,6 +502,23 @@ mod tests {
     use fieldcraft_engine::Session;
 
     use super::*;
+
+    #[test]
+    fn workspace_shows_solver_and_local_diagnostics_without_community_pills() {
+        let services = crate::files::Services { account_file: Some(Box::new(|_| Ok(()))), ..Default::default() };
+        let mut app = ModelApp::new(Session::default()).with_services(services);
+        let ctx = egui::Context::default();
+        for _ in 0..2 {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        for key in ["app_bar:solve", "app_bar:report", "app_bar:help"] {
+            assert!(app.layout.contains_key(key), "{key}");
+        }
+        for key in ["app_bar:donate", "app_bar:discord"] {
+            assert!(!app.layout.contains_key(key), "{key}");
+        }
+        assert!(app.report_hint().contains("copy"));
+    }
 
     /// The bar's Settings opens Settings as the kit's Preferences window (its page list and
     /// footer published under `prefs:`), and no other window.
